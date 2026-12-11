@@ -1,0 +1,30 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Unit tests
+        run: bun test
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install OpenCode
+        run: npm install -g @opencode/cli@2.4.1
+
+      - name: Runtime test from source
+        run: node scripts/smoke.mjs
+
+      - name: Runtime test from a packed install
+        run: node scripts/smoke.mjs packed

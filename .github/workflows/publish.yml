@@ -17,13 +17,22 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
 
-      - name: Test
+      - name: Unit tests
         run: bun test
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
+
+      - name: Install OpenCode
+        run: npm install -g @opencode/cli@2.4.1
+
+      - name: Runtime test from source
+        run: node scripts/smoke.mjs
+
+      - name: Runtime test from a packed install
+        run: node scripts/smoke.mjs packed
 
       - name: npm with staged publishing
         run: npm install -g npm@latest
