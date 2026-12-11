@@ -1,0 +1,97 @@
+# opencode-prompt-pitfalls
+
+An [OpenCode](https://opencode.ai) V2 plugin that adds a **Pitfalls** section to the
+session sidebar. It reads your last user message, asks a decision model twelve
+questions about it, and lists only the problems it is confident about.
+
+- Read-only: no panel, no command, no keybind, no message mutation.
+- One `append` to the `sidebar.content` slot; the host owns visibility and width.
+- Collapsible like the built-in MCP section, with the state persisted.
+- Nothing is sent when the text looks like it contains a secret.
+
+## The twelve checks
+
+| Check | Flagged when |
+| --- | --- |
+| no clear goal | the message has no single goal (yes/no ≤ 0.25) |
+| deliverable unclear | no deliverable named, or the pick is very uncertain |
+| scope open | no in/out of scope |
+| no constraints | no hard constraints or exclusions |
+| no acceptance criteria | no way to judge the result |
+| no evidence standard | no evidence, sources or verification required |
+| relies on assumptions | relies on unstated facts (yes/no ≥ 0.75) |
+| multiple tasks | more than one independent task (yes/no ≥ 0.75) |
+| unresolved reference | "that", "previous" and similar (yes/no ≥ 0.75) |
+| no output contract | no output format named, or the pick is very uncertain |
+| contradictory requirements | requirements conflict (yes/no ≥ 0.75) |
+| irreversible action unspecified | risky action without approval (yes/no ≥ 0.75) |
+
+A check is shown only when the problem side is at least 0.75 confident, so
+borderline answers stay silent.
+
+## Backends
+
+The questions use the System One decision contract (`noul` and `choice`
+questions, answers keyed by question id). The same set runs on three backends:
+
+| `backend` | Endpoint | Credential | Default model |
+| --- | --- | --- | --- |
+| `venice` (default) | `POST https://api.venice.ai/api/v1/decisions` | `VENICE_API_KEY` | `jev-latest` |
+| `typesafe` | `POST https://api.typesafe.ai/v1/systemone` | `TYPESAFE_API_KEY` | `jev-latest` |
+| `opencode` | `ctx.experimental.generate.decisions` | none | `jev-1.13` |
+
+## Install
+
+```sh
+opencode plugin add opencode-prompt-pitfalls
+```
+
+Or point at a checkout:
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "../opencode-prompt-pitfalls",
+      "options": { "backend": "venice" }
+    }
+  ]
+}
+```
+
+## Options
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `backend` | `venice` | `venice`, `typesafe` or `opencode` |
+| `model` | per backend | decision model id |
+| `baseURL` | per backend | override the HTTP endpoint |
+| `questionSetVersion` | `pitfalls-v1` | cache key for the question set |
+| `maxMessageTokens` | `8000` | analysis truncation, four characters per token |
+| `timeoutMs` | `10000` | decision call timeout |
+| `cacheTtlMinutes` | `1440` | annotation cache lifetime |
+| `cacheMaxEntries` | `200` | annotation cache size |
+| `maxChips` | `6` | rows shown before `N more` |
+| `redactSecrets` | `true` | skip the remote call when a secret shape is present |
+| `logging` | `false` | write a trace log of every call and error |
+| `logFile` | `$TMPDIR/opencode-prompt-pitfalls.log` | where the trace goes |
+
+Options only apply when the plugin is declared with an `options` object;
+auto-discovered plugins run on the defaults.
+
+## Privacy
+
+Only the last user message is sent, truncated to `maxMessageTokens`. API keys,
+JWTs, PEM blocks, bearer tokens and `.env`-style assignments are detected
+locally and the remote call is skipped. Jev on Venice is anonymized by Venice;
+the provider may still retain prompt data.
+
+## Development
+
+```sh
+nix develop
+bun test
+```
+
+The logic and theme resolution are pure and covered by `bun test`; the TUI part
+is Solid JSX rendered by the host, so it is exercised in a running OpenCode.
