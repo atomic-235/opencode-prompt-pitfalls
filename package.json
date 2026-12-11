@@ -6,9 +6,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./rpc": "./src/rpc.ts",
-    "./tui": "./src/tui.tsx"
+    "./tui": "./dist/tui.js"
   },
-  "files": ["src"],
+  "files": ["src", "dist"],
   "keywords": [
     "opencode",
     "opencode-plugin",
@@ -21,13 +21,5 @@
     "decisions",
     "system-one"
   ],
-  "license": "MIT",
-  "dependencies": {
-    "@opencode/plugin": "latest"
-  },
-  "peerDependencies": {
-    "@opentui/core": ">=0.8.0",
-    "@opentui/solid": ">=0.8.0",
-    "solid-js": ">=1.9.0"
-  }
+  "license": "MIT"
 }
