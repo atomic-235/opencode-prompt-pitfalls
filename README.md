@@ -93,5 +93,20 @@ nix develop
 bun test
 ```
 
+The TUI part is compiled to JSX-free output so it also works when installed from
+npm or a Git spec, where OpenCode skips its Solid transform under
+`node_modules`:
+
+```sh
+bun build ./src/tui.tsx --target=bun \
+  --jsx-import-source @opentui/solid --jsx-runtime automatic \
+  --outfile dist/tui.js \
+  --external solid-js --external '@opentui/*' --external '@opencode/*'
+```
+
+Commit `dist/tui.js` with the change; the package deliberately declares no
+dependencies or scripts, because every import is a host-resolved runtime
+specifier and Git-spec installs fail on packages with build scripts.
+
 The logic and theme resolution are pure and covered by `bun test`; the TUI part
-is Solid JSX rendered by the host, so it is exercised in a running OpenCode.
+is exercised in a running OpenCode.
