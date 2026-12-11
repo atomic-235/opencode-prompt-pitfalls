@@ -187,7 +187,7 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
     throw new Error("unreachable")
   }
 
-  const analyze = async (): Promise<void> => {
+  const analyze = async (source: "mount" | "event" | "poll"): Promise<void> => {
     if (!sessionID) {
       currentKey = ""
       set({ phase: "nouser", rows: null })
@@ -209,6 +209,7 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
 
     const changed = key !== currentKey
     if (changed) {
+      trace("new message", { source, messageID })
       currentKey = key
       pendingKey = ""
       inFlight?.abort()
@@ -329,7 +330,7 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
     if (debounce) clearTimeout(debounce)
     debounce = setTimeout(() => {
       debounce = undefined
-      void analyze()
+      void analyze("event")
     }, DEBOUNCE_MS)
   }
 
@@ -349,8 +350,24 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
   } catch {
     subscribed = false
   }
-  const poll = setInterval(() => void analyze(), FALLBACK_POLL_MS)
+  const poll = setInterval(() => void analyze("poll"), FALLBACK_POLL_MS)
   trace("controller ready", { subscribed })
+
+  // The TUI part does not receive plugin options, so the logging toggle is read
+  // from the server part through the RPC.
+  void (async () => {
+    try {
+      const result = (await context.client.rpc(Pitfalls).settings({})) as {
+        logging?: unknown
+        logFile?: unknown
+      }
+      if (typeof result?.logging === "boolean") log.enabled = result.logging
+      if (typeof result?.logFile === "string" && result.logFile.length > 0) log.file = result.logFile
+      trace("settings applied", { logging: log.enabled, file: log.file })
+    } catch (error) {
+      trace("settings unavailable", error)
+    }
+  })()
 
   return {
     state,
@@ -372,7 +389,7 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
       sessionID = id
       lastSynced = ""
       trace("mount", { sessionID: id })
-      void analyze()
+      void analyze("mount")
     },
     dispose(): void {
       if (debounce) clearTimeout(debounce)

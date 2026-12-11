@@ -73,11 +73,13 @@ Or point at a checkout:
 | `cacheMaxEntries` | `200` | annotation cache size |
 | `maxChips` | `6` | rows shown before `N more` |
 | `redactSecrets` | `true` | skip the remote call when a secret shape is present |
-| `logging` | `false` | write a trace log of every call and error |
+| `logging` | `false` | trace log of every call, trigger and error, in both parts |
 | `logFile` | `$TMPDIR/opencode-prompt-pitfalls.log` | where the trace goes |
 
 Options only apply when the plugin is declared with an `options` object;
-auto-discovered plugins run on the defaults.
+auto-discovered plugins run on the defaults. The TUI part does not receive
+plugin options from the host, so it reads `logging` and `logFile` from the
+server part through the RPC.
 
 ## Privacy
 

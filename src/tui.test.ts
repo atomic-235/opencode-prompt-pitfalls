@@ -1,9 +1,15 @@
 import { expect, mock, test } from "bun:test"
+import { readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 // Regression: the panel must re-analyse when the last user message changes,
 // even when the host never delivers its message events.
 
 type Message = { id: string; role: string; parts: { type: string; text: string }[] }
+
+const logFile = join(tmpdir(), "pitfalls-tui-test.log")
+rmSync(logFile, { force: true })
 
 const captured: { render?: (input: { sessionID: string }) => unknown } = {}
 const stores = new Map<string, Record<string, unknown>>()
@@ -36,6 +42,7 @@ const context = {
   },
   client: {
     rpc: () => ({
+      settings: async () => ({ logging: true, logFile }),
       analyze: async (input: { text: string }) => {
         calls.push({ text: input.text })
         return {
@@ -80,14 +87,21 @@ test("re-analyses when the last user message changes without host events", async
   const module = await import("../dist/tui.js")
   const plugin = module.default as { setup: (ctx: unknown) => Promise<unknown> }
   await plugin.setup(context)
+  // The logging toggle arrives through the settings RPC, so give it a moment.
+  await tick()
   captured.render!({ sessionID: "ses_1" })
   await tick()
 
   expect(calls.map((call) => call.text)).toEqual(["implement"])
   expect(stores.get("pitfalls.state")?.phase).toBe("ready")
 
+  const mounted = readFileSync(logFile, "utf8")
+  expect(mounted).toContain("mount")
+  expect(mounted).toContain('"source":"mount"')
+
   messages = [{ id: "m2", role: "user", parts: [{ type: "text", text: "fix the login bug" }] }]
   await pollTick()
 
   expect(calls.map((call) => call.text)).toEqual(["implement", "fix the login bug"])
+  expect(readFileSync(logFile, "utf8")).toContain('"source":"poll"')
 })

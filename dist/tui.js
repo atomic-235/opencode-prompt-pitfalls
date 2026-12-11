@@ -237,6 +237,18 @@ var annotationSchema = {
 var Pitfalls = Rpc.define({
   id: "pitfalls",
   methods: {
+    settings: {
+      input: { type: "object", additionalProperties: false },
+      output: {
+        type: "object",
+        properties: {
+          logging: { type: "boolean" },
+          logFile: { type: "string" }
+        },
+        required: ["logging", "logFile"],
+        additionalProperties: false
+      }
+    },
     analyze: {
       input: {
         type: "object",
@@ -386,7 +398,7 @@ function createController(context) {
     }
     throw new Error("unreachable");
   };
-  const analyze = async () => {
+  const analyze = async (source) => {
     if (!sessionID) {
       currentKey = "";
       set({ phase: "nouser", rows: null });
@@ -405,6 +417,7 @@ function createController(context) {
     const key = `${sessionID}\x00${messageID}\x00${hash}`;
     const changed = key !== currentKey;
     if (changed) {
+      trace("new message", { source, messageID });
       currentKey = key;
       pendingKey = "";
       inFlight?.abort();
@@ -506,7 +519,7 @@ function createController(context) {
       clearTimeout(debounce);
     debounce = setTimeout(() => {
       debounce = undefined;
-      analyze();
+      analyze("event");
     }, DEBOUNCE_MS);
   };
   const onEvent = (event) => {
@@ -523,8 +536,20 @@ function createController(context) {
   } catch {
     subscribed = false;
   }
-  const poll = setInterval(() => void analyze(), FALLBACK_POLL_MS);
+  const poll = setInterval(() => void analyze("poll"), FALLBACK_POLL_MS);
   trace("controller ready", { subscribed });
+  (async () => {
+    try {
+      const result = await context.client.rpc(Pitfalls).settings({});
+      if (typeof result?.logging === "boolean")
+        log.enabled = result.logging;
+      if (typeof result?.logFile === "string" && result.logFile.length > 0)
+        log.file = result.logFile;
+      trace("settings applied", { logging: log.enabled, file: log.file });
+    } catch (error) {
+      trace("settings unavailable", error);
+    }
+  })();
   return {
     state,
     view,
@@ -542,7 +567,7 @@ function createController(context) {
       sessionID = id;
       lastSynced = "";
       trace("mount", { sessionID: id });
-      analyze();
+      analyze("mount");
     },
     dispose() {
       if (debounce)

@@ -44,6 +44,18 @@ const annotationSchema = {
 export const Pitfalls = Rpc.define({
   id: "pitfalls",
   methods: {
+    settings: {
+      input: { type: "object", additionalProperties: false },
+      output: {
+        type: "object",
+        properties: {
+          logging: { type: "boolean" },
+          logFile: { type: "string" },
+        },
+        required: ["logging", "logFile"],
+        additionalProperties: false,
+      },
+    },
     analyze: {
       input: {
         type: "object",

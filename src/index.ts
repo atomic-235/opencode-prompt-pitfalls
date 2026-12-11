@@ -42,6 +42,7 @@ const DEFAULTS = {
   timeoutMs: 10_000,
   redactSecrets: true,
   logging: false,
+  logFile: "",
 }
 
 type Decision =
@@ -69,6 +70,7 @@ export default Plugin.define({
     const timeoutMs = option(options, "timeoutMs", DEFAULTS.timeoutMs)
     const redactSecrets = option(options, "redactSecrets", DEFAULTS.redactSecrets)
     const logging = option(options, "logging", DEFAULTS.logging)
+    const logFile = option(options, "logFile", DEFAULTS.logFile)
 
     const decide = async (text: string, model: string, deadline: number): Promise<Decision> => {
       if (backend === "opencode") {
@@ -115,6 +117,10 @@ export default Plugin.define({
     }
 
     await ctx.rpc.register(Pitfalls, {
+      // The TUI part does not receive plugin options, so it asks for them here.
+      async settings() {
+        return { logging, logFile }
+      },
       async analyze(input) {
         const started = Date.now()
         const messageID = String((input as { messageID?: unknown }).messageID ?? "")
