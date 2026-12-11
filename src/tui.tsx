@@ -207,7 +207,8 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
     const messageID = last?.id ?? hash
     const key = `${sessionID}\u0000${messageID}\u0000${hash}`
 
-    if (key !== currentKey) {
+    const changed = key !== currentKey
+    if (changed) {
       currentKey = key
       pendingKey = ""
       inFlight?.abort()
@@ -220,6 +221,9 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
       syncMessages()
       return
     }
+
+    // Nothing new to do while an analysis for this message is running or done.
+    if (!changed && pendingKey !== key && state.phase !== "failed") return
 
     let cached: CacheEntry | null = null
     try {
@@ -335,6 +339,8 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
     schedule()
   }
 
+  // The host events make refreshes immediate, but they are not guaranteed to
+  // fire for every message change, so a slow poll always runs as well.
   let subscribed = false
   try {
     context.data.on("session.message.content.updated", onEvent)
@@ -343,7 +349,7 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
   } catch {
     subscribed = false
   }
-  const poll = subscribed ? undefined : setInterval(() => void analyze(), FALLBACK_POLL_MS)
+  const poll = setInterval(() => void analyze(), FALLBACK_POLL_MS)
   trace("controller ready", { subscribed })
 
   return {

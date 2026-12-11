@@ -403,7 +403,8 @@ function createController(context) {
     const hash = messageHash(text, options.questionSetVersion);
     const messageID = last?.id ?? hash;
     const key = `${sessionID}\x00${messageID}\x00${hash}`;
-    if (key !== currentKey) {
+    const changed = key !== currentKey;
+    if (changed) {
       currentKey = key;
       pendingKey = "";
       inFlight?.abort();
@@ -415,6 +416,8 @@ function createController(context) {
       syncMessages();
       return;
     }
+    if (!changed && pendingKey !== key && state.phase !== "failed")
+      return;
     let cached = null;
     try {
       cached = readCache(cache.entries, {
@@ -520,7 +523,7 @@ function createController(context) {
   } catch {
     subscribed = false;
   }
-  const poll = subscribed ? undefined : setInterval(() => void analyze(), FALLBACK_POLL_MS);
+  const poll = setInterval(() => void analyze(), FALLBACK_POLL_MS);
   trace("controller ready", { subscribed });
   return {
     state,

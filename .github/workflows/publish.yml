@@ -17,6 +17,9 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
 
+      - name: Build TUI entry
+        run: bun build ./src/tui.tsx --target=bun --jsx-import-source @opentui/solid --jsx-runtime automatic --outfile dist/tui.js --external solid-js --external '@opentui/*' --external '@opencode/*'
+
       - name: Unit tests
         run: bun test
 
