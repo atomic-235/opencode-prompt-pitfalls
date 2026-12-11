@@ -82,6 +82,9 @@ writeFileSync(
 
 const env = {
   ...process.env,
+  // The mock backend ignores the header; the plugin only checks that a key exists.
+  VENICE_API_KEY: "smoke-key",
+  TYPESAFE_API_KEY: "smoke-key",
   OPENCODE_SERVER_PASSWORD: password,
   XDG_CONFIG_HOME: root,
   XDG_DATA_HOME: join(root, "data"),
