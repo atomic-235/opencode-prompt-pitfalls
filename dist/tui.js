@@ -1,10 +1,10 @@
 // @bun
 // src/tui.tsx
 import { Plugin, usePlugin } from "@opencode/plugin/tui";
+import { jsx } from "@opentui/solid/jsx-runtime";
 import { appendFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 
 // src/colors.ts
 var PATHS = {
@@ -267,7 +267,7 @@ var Pitfalls = Rpc.define({
 });
 
 // src/tui.tsx
-import { jsx, jsxs } from "@opentui/solid/jsx-runtime";
+import { jsx as jsx2 } from "@opentui/solid/jsx-runtime";
 var DEFAULTS = {
   model: "jev-latest",
   questionSetVersion: "pitfalls-v1",
@@ -281,6 +281,7 @@ var DEFAULTS = {
 };
 var DEBOUNCE_MS = 150;
 var FALLBACK_POLL_MS = 2000;
+var RETRY_DELAYS_MS = [300, 700, 1500, 3000];
 var log = { enabled: false, file: join(tmpdir(), "opencode-prompt-pitfalls.log") };
 function describe(value) {
   if (value instanceof Error)
@@ -326,23 +327,6 @@ function sleep(ms, signal) {
     }, { once: true });
   });
 }
-var RETRY_DELAYS_MS = [300, 700, 1500, 3000];
-async function callWithRetry(call, signal) {
-  for (let attempt = 0;attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
-    try {
-      return await call();
-    } catch (error) {
-      const type = error?.type;
-      trace("rpc attempt failed", { attempt: attempt + 1, error });
-      if (type !== "rpc.unavailable" || attempt === RETRY_DELAYS_MS.length)
-        throw error;
-      await sleep(RETRY_DELAYS_MS[attempt], signal);
-      if (signal.aborted)
-        throw error;
-    }
-  }
-  throw new Error("unreachable");
-}
 function readOptions(raw) {
   const options = { ...DEFAULTS };
   for (const key of Object.keys(DEFAULTS)) {
@@ -362,16 +346,22 @@ function createController(context) {
     initial: { entries: {} }
   });
   const [view, updateView] = context.storage.store("pitfalls.view", { initial: { open: true } });
-  const [phase, setPhase] = createSignal("nouser");
-  const [reason, setReason] = createSignal("unavailable");
-  const [rows, setRows] = createSignal(null);
+  const [state, updateState] = context.storage.memory("pitfalls.state", {
+    initial: { phase: "nouser", reason: "unavailable", rows: null }
+  });
   let sessionID = "";
-  let mounted = false;
   let currentKey = "";
   let pendingKey = "";
   let lastSynced = "";
   let inFlight;
   let debounce;
+  const set = (patch) => {
+    try {
+      Promise.resolve(updateState((draft) => {
+        Object.assign(draft, patch);
+      })).catch(() => {});
+    } catch {}
+  };
   const syncMessages = () => {
     if (lastSynced === sessionID)
       return;
@@ -380,13 +370,26 @@ function createController(context) {
       context.data.session.message.sync(sessionID).then(() => context.data.session.message.invalidate(sessionID)).catch(() => {});
     } catch {}
   };
+  const callWithRetry = async (call, signal) => {
+    for (let attempt = 0;attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+      try {
+        return await call();
+      } catch (error) {
+        const type = error?.type;
+        trace("rpc attempt failed", { attempt: attempt + 1, error });
+        if (type !== "rpc.unavailable" || attempt === RETRY_DELAYS_MS.length)
+          throw error;
+        await sleep(RETRY_DELAYS_MS[attempt], signal);
+        if (signal.aborted)
+          throw error;
+      }
+    }
+    throw new Error("unreachable");
+  };
   const analyze = async () => {
-    if (!mounted)
-      return;
     if (!sessionID) {
       currentKey = "";
-      setRows(null);
-      setPhase("nouser");
+      set({ phase: "nouser", rows: null });
       return;
     }
     let messages = [];
@@ -405,10 +408,10 @@ function createController(context) {
       pendingKey = "";
       inFlight?.abort();
       inFlight = undefined;
-      setRows(null);
+      set({ rows: null });
     }
     if (!last || text.trim().length === 0) {
-      setPhase("nouser");
+      set({ phase: "nouser" });
       syncMessages();
       return;
     }
@@ -425,8 +428,7 @@ function createController(context) {
       cached = null;
     }
     if (cached) {
-      setRows({ pitfalls: cached.pitfalls, checks: cached.checks });
-      setPhase("ready");
+      set({ phase: "ready", rows: { pitfalls: cached.pitfalls, checks: cached.checks } });
       return;
     }
     if (pendingKey === key)
@@ -435,18 +437,14 @@ function createController(context) {
     const controller = new AbortController;
     inFlight = controller;
     const timer = setTimeout(() => controller.abort(), options.timeoutMs);
-    setPhase("loading");
-    const input = {
-      messageID,
-      text,
-      model: options.model,
-      questionSetVersion: options.questionSetVersion,
-      maxTokens: options.maxMessageTokens,
-      timeoutMs: options.timeoutMs
-    };
+    set({ phase: "loading" });
     const location = (() => {
       try {
-        const candidates = [context.data.session.get(sessionID)?.location, context.location, context.data.location.default()];
+        const candidates = [
+          context.data.session.get(sessionID)?.location,
+          context.location,
+          context.data.location.default()
+        ];
         for (const candidate of candidates) {
           const directory = candidate?.directory;
           if (typeof directory === "string" && directory.length > 0)
@@ -455,6 +453,14 @@ function createController(context) {
       } catch {}
       return;
     })();
+    const input = {
+      messageID,
+      text,
+      model: options.model,
+      questionSetVersion: options.questionSetVersion,
+      maxTokens: options.maxMessageTokens,
+      timeoutMs: options.timeoutMs
+    };
     trace("rpc call", { sessionID, input, location });
     try {
       const result = await callWithRetry(() => context.client.rpc(Pitfalls).analyze(input, {
@@ -465,8 +471,7 @@ function createController(context) {
       if (inFlight !== controller)
         return;
       if (result.state === "skipped" || result.state === "error") {
-        setReason(result.reason ?? "unavailable");
-        setPhase("failed");
+        set({ phase: "failed", reason: result.reason ?? "unavailable" });
         return;
       }
       const annotation = result.annotation;
@@ -479,14 +484,12 @@ function createController(context) {
           });
         })).catch(() => {});
       } catch {}
-      setRows({ pitfalls: annotation.pitfalls, checks: annotation.checks });
-      setPhase("ready");
+      set({ phase: "ready", rows: { pitfalls: annotation.pitfalls, checks: annotation.checks } });
     } catch (error) {
       trace("rpc error", error);
       if (inFlight !== controller)
         return;
-      setReason(reasonOf(error));
-      setPhase("failed");
+      set({ phase: "failed", reason: reasonOf(error) });
     } finally {
       clearTimeout(timer);
       if (inFlight === controller) {
@@ -517,16 +520,10 @@ function createController(context) {
   } catch {
     subscribed = false;
   }
-  trace("controller ready", {
-    subscribed,
-    clientKeys: Object.keys(context.client ?? {}),
-    rpc: typeof context.client?.rpc
-  });
   const poll = subscribed ? undefined : setInterval(() => void analyze(), FALLBACK_POLL_MS);
+  trace("controller ready", { subscribed });
   return {
-    phase,
-    reason,
-    rows,
+    state,
     view,
     maxChips: options.maxChips,
     toggle() {
@@ -537,154 +534,79 @@ function createController(context) {
       } catch {}
     },
     mount(id) {
-      if (id !== sessionID) {
-        sessionID = id;
-        lastSynced = "";
-      }
-      mounted = true;
+      if (id === sessionID)
+        return;
+      sessionID = id;
+      lastSynced = "";
       trace("mount", { sessionID: id });
       analyze();
     },
-    unmount() {
-      mounted = false;
+    dispose() {
       if (debounce)
         clearTimeout(debounce);
+      if (poll)
+        clearInterval(poll);
       inFlight?.abort();
       inFlight = undefined;
       pendingKey = "";
-    },
-    dispose() {
-      if (poll)
-        clearInterval(poll);
     }
   };
 }
+var h = (type, props, children) => jsx(type, children ? {
+  ...props,
+  get children() {
+    return children();
+  }
+} : props);
 function Section(props) {
   const context = usePlugin();
-  const colors = createMemo(() => resolveColors(context.theme));
+  const controller = props.controller;
+  const colors = () => resolveColors(context.theme);
   const dot = (severity) => severity === "error" ? colors().error : severity === "warn" ? colors().warning : colors().muted;
-  createEffect(() => props.controller.mount(props.sessionID));
-  onCleanup(() => props.controller.unmount());
-  const shown = createMemo(() => (props.controller.rows()?.pitfalls ?? []).slice(0, props.controller.maxChips));
-  const hidden = createMemo(() => {
-    const all = props.controller.rows()?.pitfalls.length ?? 0;
-    return Math.max(0, all - shown().length);
-  });
-  return /* @__PURE__ */ jsxs("box", {
-    flexDirection: "column",
-    children: [
-      /* @__PURE__ */ jsxs("box", {
-        flexDirection: "row",
-        gap: 1,
-        onMouseDown: () => props.controller.toggle(),
-        children: [
-          /* @__PURE__ */ jsx("text", {
-            flexShrink: 0,
-            ...fg(colors().muted),
-            children: props.controller.view.open ? "\u25BC" : "\u25B6"
-          }),
-          /* @__PURE__ */ jsx("text", {
-            ...fg(colors().text),
-            children: /* @__PURE__ */ jsx("b", {
-              children: "Pitfalls"
-            })
-          }),
-          /* @__PURE__ */ jsx(Show, {
-            when: !props.controller.view.open && (props.controller.rows()?.pitfalls.length ?? 0) > 0,
-            children: /* @__PURE__ */ jsxs("text", {
-              ...fg(colors().muted),
-              children: [
-                "(",
-                props.controller.rows()?.pitfalls.length,
-                ")"
-              ]
-            })
-          })
-        ]
-      }),
-      /* @__PURE__ */ jsx(Show, {
-        when: props.controller.view.open,
-        children: /* @__PURE__ */ jsxs("box", {
-          flexDirection: "column",
-          children: [
-            /* @__PURE__ */ jsx(Show, {
-              when: props.controller.phase() === "nouser",
-              children: /* @__PURE__ */ jsx("text", {
-                ...fg(colors().muted),
-                children: "No message"
-              })
-            }),
-            /* @__PURE__ */ jsx(Show, {
-              when: props.controller.phase() === "loading",
-              children: /* @__PURE__ */ jsx("text", {
-                ...fg(colors().muted),
-                children: "Analyzing\u2026"
-              })
-            }),
-            /* @__PURE__ */ jsx(Show, {
-              when: props.controller.phase() === "failed",
-              children: /* @__PURE__ */ jsx("text", {
-                ...fg(colors().muted),
-                children: props.controller.reason()
-              })
-            }),
-            /* @__PURE__ */ jsx(Show, {
-              when: props.controller.phase() === "ready" && (props.controller.rows()?.pitfalls.length ?? 0) === 0,
-              children: /* @__PURE__ */ jsx("text", {
-                ...fg(colors().success),
-                children: "No pitfalls"
-              })
-            }),
-            /* @__PURE__ */ jsx(For, {
-              each: shown(),
-              children: (pitfall) => /* @__PURE__ */ jsxs("box", {
-                flexDirection: "row",
-                gap: 1,
-                children: [
-                  /* @__PURE__ */ jsx("text", {
-                    flexShrink: 0,
-                    ...fg(dot(pitfall.severity)),
-                    children: "\u2022"
-                  }),
-                  /* @__PURE__ */ jsx("text", {
-                    ...fg(colors().text),
-                    wrapMode: "none",
-                    truncate: true,
-                    flexGrow: 1,
-                    flexShrink: 1,
-                    minWidth: 0,
-                    children: pitfall.label
-                  })
-                ]
-              })
-            }),
-            /* @__PURE__ */ jsx(Show, {
-              when: hidden() > 0,
-              children: /* @__PURE__ */ jsxs("text", {
-                ...fg(colors().muted),
-                children: [
-                  hidden(),
-                  " more"
-                ]
-              })
-            }),
-            /* @__PURE__ */ jsx(Show, {
-              when: props.controller.phase() === "ready" && (props.controller.rows()?.checks ?? TOTAL_CHECKS) < TOTAL_CHECKS,
-              children: /* @__PURE__ */ jsxs("text", {
-                ...fg(colors().muted),
-                children: [
-                  props.controller.rows()?.checks,
-                  "/",
-                  TOTAL_CHECKS,
-                  " checks"
-                ]
-              })
-            })
-          ]
-        })
-      })
-    ]
-  });
+  const header = () => {
+    const palette = colors();
+    const parts = [
+      h("text", { flexShrink: 0, ...fg(palette.muted) }, () => controller.view.open ? "\u25BC" : "\u25B6"),
+      h("text", { ...fg(palette.text) }, () => "Pitfalls")
+    ];
+    if (!controller.view.open) {
+      parts.push(h("text", { ...fg(palette.muted) }, () => `(${controller.state.rows?.pitfalls.length ?? 0})`));
+    }
+    return parts;
+  };
+  const body = () => {
+    if (!controller.view.open)
+      return [];
+    const { phase, reason, rows } = controller.state;
+    const palette = colors();
+    if (phase === "nouser")
+      return [h("text", { ...fg(palette.muted) }, () => "No message")];
+    if (phase === "loading")
+      return [h("text", { ...fg(palette.muted) }, () => "Analyzing\u2026")];
+    if (phase === "failed")
+      return [h("text", { ...fg(palette.muted) }, () => reason)];
+    const pitfalls = rows?.pitfalls ?? [];
+    const out = [];
+    if (pitfalls.length === 0)
+      out.push(h("text", { ...fg(palette.success) }, () => "No pitfalls"));
+    for (const pitfall of pitfalls.slice(0, controller.maxChips)) {
+      out.push(h("box", { flexDirection: "row", gap: 1 }, () => [
+        h("text", { flexShrink: 0, ...fg(dot(pitfall.severity)) }, () => "\u2022"),
+        h("text", { ...fg(palette.text), wrapMode: "none", truncate: true, flexGrow: 1, flexShrink: 1, minWidth: 0 }, () => pitfall.label)
+      ]));
+    }
+    if (pitfalls.length > controller.maxChips) {
+      out.push(h("text", { ...fg(palette.muted) }, () => `${pitfalls.length - controller.maxChips} more`));
+    }
+    if ((rows?.checks ?? TOTAL_CHECKS) < TOTAL_CHECKS) {
+      out.push(h("text", { ...fg(palette.muted) }, () => `${rows?.checks}/${TOTAL_CHECKS} checks`));
+    }
+    return out;
+  };
+  return h("box", { flexDirection: "column" }, () => [
+    h("box", { flexDirection: "row", gap: 1, onMouseDown: () => controller.toggle() }, header),
+    h("box", { flexDirection: "column" }, body)
+  ]);
 }
 var tui_default = Plugin.define({
   id: "opencode.prompt-pitfalls.tui",
@@ -692,10 +614,12 @@ var tui_default = Plugin.define({
     const controller = createController(context);
     const slot = context.ui.slot({
       append: "sidebar.content",
-      render: ({ sessionID }) => /* @__PURE__ */ jsx(Section, {
-        controller,
-        sessionID
-      })
+      render: ({ sessionID }) => {
+        controller.mount(sessionID);
+        return /* @__PURE__ */ jsx2(Section, {
+          controller
+        });
+      }
     });
     return () => {
       controller.dispose();
