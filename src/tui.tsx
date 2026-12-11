@@ -44,7 +44,6 @@ const DEFAULTS = {
 }
 
 const DEBOUNCE_MS = 150
-const FALLBACK_POLL_MS = 2_000
 const RETRY_DELAYS_MS = [300, 700, 1500, 3000]
 
 // Logging is off unless the plugin is configured with `"logging": true`.
@@ -212,7 +211,7 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
     }
   }
 
-  const analyze = async (source: "mount" | "event" | "poll"): Promise<void> => {
+  const analyze = async (source: "mount" | "event"): Promise<void> => {
     if (!settingsApplied) void applySettings()
     if (!sessionID) {
       currentKey = ""
@@ -360,24 +359,49 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
     }, DEBOUNCE_MS)
   }
 
-  const onEvent = (event: { data?: { sessionID?: string } }): void => {
-    const id = event?.data?.sessionID
-    if (typeof id === "string" && id !== sessionID) return
-    schedule()
+  // OpenCode 2 events carry their session id in several shapes depending on the
+  // event family, and per-name subscriptions stop updating when the host
+  // renames an event, so every event is read and filtered by session id.
+  const eventSessionID = (event: unknown): string | undefined => {
+    if (typeof event !== "object" || event === null) return undefined
+    const record = event as Record<string, unknown>
+    const data =
+      typeof record.data === "object" && record.data !== null
+        ? (record.data as Record<string, unknown>)
+        : record
+    for (const key of ["sessionID", "sessionId", "id"]) {
+      if (typeof data[key] === "string") return data[key] as string
+    }
+    const info = data.info
+    if (typeof info === "object" && info !== null) {
+      const nested = info as Record<string, unknown>
+      if (typeof nested.sessionID === "string") return nested.sessionID
+      if (typeof nested.id === "string") return nested.id
+    }
+    return undefined
   }
 
-  // The host events make refreshes immediate, but they are not guaranteed to
-  // fire for every message change, so a slow poll always runs as well.
-  let subscribed = false
+  const seenTypes = new Set<string>()
+  let stopListening: (() => void) | undefined
+  let listening = false
   try {
-    context.data.on("session.message.content.updated", onEvent)
-    context.data.on("session.status", onEvent)
-    subscribed = true
-  } catch {
-    subscribed = false
+    stopListening = context.data.listen((event: { details?: unknown }) => {
+      const details = event?.details ?? event
+      const type = (details as { type?: unknown } | undefined)?.type
+      if (typeof type === "string" && !seenTypes.has(type)) {
+        seenTypes.add(type)
+        trace("event type", { type })
+      }
+      const id = eventSessionID(details)
+      if (!id || id !== sessionID) return
+      trace("event", { type })
+      schedule()
+    })
+    listening = true
+  } catch (error) {
+    trace("event listen failed", error)
   }
-  const poll = setInterval(() => void analyze("poll"), FALLBACK_POLL_MS)
-  trace("controller ready", { subscribed })
+  trace("controller ready", { listening })
   void applySettings()
 
   return {
@@ -404,7 +428,7 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
     },
     dispose(): void {
       if (debounce) clearTimeout(debounce)
-      if (poll) clearInterval(poll)
+      stopListening?.()
       inFlight?.abort()
       inFlight = undefined
       pendingKey = ""

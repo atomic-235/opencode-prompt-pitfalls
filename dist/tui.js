@@ -292,7 +292,6 @@ var DEFAULTS = {
   logFile: ""
 };
 var DEBOUNCE_MS = 150;
-var FALLBACK_POLL_MS = 2000;
 var RETRY_DELAYS_MS = [300, 700, 1500, 3000];
 var log = { enabled: false, file: join(tmpdir(), "opencode-prompt-pitfalls.log") };
 function describe(value) {
@@ -540,22 +539,47 @@ function createController(context) {
       analyze("event");
     }, DEBOUNCE_MS);
   };
-  const onEvent = (event) => {
-    const id = event?.data?.sessionID;
-    if (typeof id === "string" && id !== sessionID)
+  const eventSessionID = (event) => {
+    if (typeof event !== "object" || event === null)
       return;
-    schedule();
+    const record = event;
+    const data = typeof record.data === "object" && record.data !== null ? record.data : record;
+    for (const key of ["sessionID", "sessionId", "id"]) {
+      if (typeof data[key] === "string")
+        return data[key];
+    }
+    const info = data.info;
+    if (typeof info === "object" && info !== null) {
+      const nested = info;
+      if (typeof nested.sessionID === "string")
+        return nested.sessionID;
+      if (typeof nested.id === "string")
+        return nested.id;
+    }
+    return;
   };
-  let subscribed = false;
+  const seenTypes = new Set;
+  let stopListening;
+  let listening = false;
   try {
-    context.data.on("session.message.content.updated", onEvent);
-    context.data.on("session.status", onEvent);
-    subscribed = true;
-  } catch {
-    subscribed = false;
+    stopListening = context.data.listen((event) => {
+      const details = event?.details ?? event;
+      const type = details?.type;
+      if (typeof type === "string" && !seenTypes.has(type)) {
+        seenTypes.add(type);
+        trace("event type", { type });
+      }
+      const id = eventSessionID(details);
+      if (!id || id !== sessionID)
+        return;
+      trace("event", { type });
+      schedule();
+    });
+    listening = true;
+  } catch (error) {
+    trace("event listen failed", error);
   }
-  const poll = setInterval(() => void analyze("poll"), FALLBACK_POLL_MS);
-  trace("controller ready", { subscribed });
+  trace("controller ready", { listening });
   applySettings();
   return {
     state,
@@ -579,8 +603,7 @@ function createController(context) {
     dispose() {
       if (debounce)
         clearTimeout(debounce);
-      if (poll)
-        clearInterval(poll);
+      stopListening?.();
       inFlight?.abort();
       inFlight = undefined;
       pendingKey = "";
