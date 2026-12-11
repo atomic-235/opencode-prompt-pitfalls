@@ -58,14 +58,14 @@ export const QUESTIONS: readonly Question[] = [
     label: "no clear goal",
     severity: "error",
     kind: "low",
-    instructions: "Does the state contain one clear goal or requested outcome?",
+    instructions: "Does the message state one specific outcome to achieve, rather than only a verb or a topic?",
   },
   {
     id: "deliverable",
     label: "deliverable unclear",
     severity: "error",
     kind: "choice",
-    instructions: "What kind of deliverable does the state ask for?",
+    instructions: "What artifact is the message asking for?",
     options: ["list", "report", "code", "answer", "other", "none"],
   },
   {
@@ -73,56 +73,56 @@ export const QUESTIONS: readonly Question[] = [
     label: "scope open",
     severity: "warn",
     kind: "low",
-    instructions: "Does the state define what is in and out of scope?",
+    instructions: "Does the message say what is included and what must be left untouched?",
   },
   {
     id: "constraints",
     label: "no constraints",
     severity: "warn",
     kind: "low",
-    instructions: "Does the state state hard constraints or exclusions?",
+    instructions: "Does the message state hard constraints or things that must not change?",
   },
   {
     id: "acceptance",
     label: "no acceptance criteria",
     severity: "warn",
     kind: "low",
-    instructions: "Does the state define how the result will be judged correct?",
+    instructions: "Does the message say how to tell whether the result is correct?",
   },
   {
     id: "evidence",
     label: "no evidence standard",
     severity: "warn",
     kind: "low",
-    instructions: "Does the state require evidence, sources, or verification?",
+    instructions: "Does the message require verification, sources or tests before the work counts as done?",
   },
   {
     id: "assumptions",
     label: "relies on assumptions",
     severity: "warn",
     kind: "high",
-    instructions: "Does the state rely on facts or inputs it does not state?",
+    instructions: "Does the message depend on a fact or decision that it neither states nor lets the reader look up?",
   },
   {
     id: "arity",
     label: "multiple tasks",
     severity: "warn",
     kind: "high",
-    instructions: "Does the state contain more than one independent task?",
+    instructions: "Does the message ask for more than one independent task?",
   },
   {
     id: "references",
     label: "unresolved reference",
     severity: "warn",
     kind: "high",
-    instructions: "Does the state contain an unresolved reference such as 'that' or 'previous'?",
+    instructions: "Does the message point at something it does not name, such as 'that', 'the previous one' or 'as discussed'?",
   },
   {
     id: "output",
     label: "no output contract",
     severity: "info",
     kind: "choice",
-    instructions: "What output format is specified?",
+    instructions: "What output format does the message ask for?",
     options: ["list", "prose", "table", "code", "none"],
   },
   {
@@ -130,14 +130,14 @@ export const QUESTIONS: readonly Question[] = [
     label: "contradictory requirements",
     severity: "error",
     kind: "high",
-    instructions: "Are any requirements mutually contradictory?",
+    instructions: "Do two requirements in the message contradict each other?",
   },
   {
     id: "irreversible",
     label: "irreversible action unspecified",
     severity: "error",
     kind: "high",
-    instructions: "Does the state request an irreversible or risky action without specifying approval?",
+    instructions: "Does the message ask for a destructive or irreversible action without saying who approves it?",
   },
 ]
 
@@ -369,8 +369,13 @@ export function buildContext(
   const history: string[] = []
   for (let position = Math.max(0, index - Math.max(0, options.history)); position < index; position += 1) {
     const message = list[position]
-    const line = `${message.role ?? message.type ?? "unknown"}: ${messageText(message)}`
-    if (line.trim().length > 0) history.push(line)
+    const role = message.role ?? message.type
+    // Only real conversation turns belong in the context: no empty entries and
+    // no harness pseudo-messages such as `idle` or `system`.
+    if (role !== "user" && role !== "assistant") continue
+    const body = messageText(message)
+    if (body.trim().length === 0) continue
+    history.push(`${role}: ${body}`)
   }
   if (history.length === 0) return { text: reviewedText, truncated }
 

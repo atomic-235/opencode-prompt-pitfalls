@@ -64,14 +64,14 @@ describe("buildQuestions", () => {
   test("emits noul questions with instructions", () => {
     expect(buildQuestions().goal).toEqual({
       type: "noul",
-      instructions: "Does the state contain one clear goal or requested outcome?",
+      instructions: "Does the message state one specific outcome to achieve, rather than only a verb or a topic?",
     })
   })
 
   test("emits choice questions with a criteria map over the options", () => {
     expect(buildQuestions().deliverable).toEqual({
       type: "choice",
-      instructions: "What kind of deliverable does the state ask for?",
+      instructions: "What artifact is the message asking for?",
       criteria: { list: null, report: null, code: null, answer: null, other: null, none: null },
     })
     expect(Object.keys((buildQuestions().output as { criteria: object }).criteria)).toEqual([
@@ -81,6 +81,10 @@ describe("buildQuestions", () => {
       "code",
       "none",
     ])
+  })
+
+  test("asks about the message, not about a generic state", () => {
+    for (const question of QUESTIONS) expect(question.instructions).toContain("message")
   })
 })
 
@@ -338,6 +342,18 @@ describe("buildContext", () => {
     const { text, truncated } = buildContext(long, { history: 5, maxTokens: 10 })
     expect(text).toHaveLength(40)
     expect(truncated).toBe(true)
+  })
+
+  test("skips empty and non-conversational messages", () => {
+    const noisy = [
+      { id: "1", role: "user", parts: [{ type: "text", text: "add a login page" }] },
+      { id: "2", role: "assistant", parts: [] },
+      { id: "3", role: "idle", parts: [{ type: "text", text: "idle" }] },
+      { id: "4", role: "system", parts: [{ type: "text", text: "tool catalog changed" }] },
+      { id: "5", role: "user", parts: [{ type: "text", text: "now add tests" }] },
+    ]
+    const { text } = buildContext(noisy, { history: 5, maxTokens: 100 })
+    expect(text).toBe("<conversation>\nuser: add a login page\n</conversation>\n<message>\nnow add tests\n</message>")
   })
 
   test("handles a session without a user message", () => {

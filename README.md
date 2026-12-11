@@ -117,3 +117,14 @@ specifier and Git-spec installs fail on packages with build scripts.
 
 The logic and theme resolution are pure and covered by `bun test`; the TUI part
 is exercised in a running OpenCode.
+
+### Evaluation against the real backend
+
+`src/eval.test.ts` sends real prompts to the decision backend and checks a
+fully specified prompt, a one-word prompt, a destructive one, and an A/A case
+that analyses the same prompt twice. It needs a credential and spends tokens,
+so it is opt-in:
+
+```sh
+PITFALLS_EVAL=1 bun test src/eval.test.ts
+```
