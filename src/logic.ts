@@ -342,6 +342,46 @@ export function messageText(message: MessageLike | undefined): string {
     .join("\n")
 }
 
+/**
+ * The text sent for analysis: the last user message, with up to `history`
+ * preceding messages as labelled context. History is trimmed first, so the
+ * reviewed message is only cut when it alone exceeds the budget.
+ */
+export function buildContext(
+  messages: readonly MessageLike[] | undefined,
+  options: { history: number; maxTokens: number },
+): { text: string; truncated: boolean } {
+  const list = messages ?? []
+  let index = -1
+  for (let position = list.length - 1; position >= 0; position -= 1) {
+    if ((list[position].role ?? list[position].type) === "user") {
+      index = position
+      break
+    }
+  }
+  if (index < 0) return { text: "", truncated: false }
+
+  const budget = Math.max(1, Math.floor(options.maxTokens)) * 4
+  const reviewed = messageText(list[index])
+  const reviewedText = reviewed.length <= budget ? reviewed : reviewed.slice(0, budget)
+  const truncated = reviewedText.length < reviewed.length
+
+  const history: string[] = []
+  for (let position = Math.max(0, index - Math.max(0, options.history)); position < index; position += 1) {
+    const message = list[position]
+    const line = `${message.role ?? message.type ?? "unknown"}: ${messageText(message)}`
+    if (line.trim().length > 0) history.push(line)
+  }
+  if (history.length === 0) return { text: reviewedText, truncated }
+
+  const block = (lines: string[]) =>
+    `<conversation>\n${lines.join("\n")}\n</conversation>\n<message>\n${reviewedText}\n</message>`
+  let kept = history
+  while (kept.length > 0 && block(kept).length > budget) kept = kept.slice(1)
+
+  return { text: block(kept), truncated: truncated || kept.length < history.length }
+}
+
 export function excerpt(text: string, chars = 80): string {
   if (text.length <= chars) return text
   return `${text.slice(0, chars)}…`

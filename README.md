@@ -68,6 +68,7 @@ Or point at a checkout:
 | `baseURL` | per backend | override the HTTP endpoint |
 | `questionSetVersion` | `pitfalls-v1` | cache key for the question set |
 | `maxMessageTokens` | `8000` | analysis truncation, four characters per token |
+| `contextMessages` | `5` | preceding messages sent as context; `0` sends only the reviewed message |
 | `timeoutMs` | `10000` | decision call timeout |
 | `cacheTtlMinutes` | `1440` | annotation cache lifetime |
 | `cacheMaxEntries` | `200` | annotation cache size |
@@ -83,10 +84,14 @@ server part through the RPC.
 
 ## Privacy
 
-Only the last user message is sent, truncated to `maxMessageTokens`. API keys,
-JWTs, PEM blocks, bearer tokens and `.env`-style assignments are detected
-locally and the remote call is skipped. Jev on Venice is anonymized by Venice;
-the provider may still retain prompt data.
+The last user message is sent inside a `<message>` block, preceded by up to
+`contextMessages` earlier messages of the session in a `<conversation>` block.
+Nothing else is sent: no attachments, no tool output, no system prompt, no
+file contents. History is trimmed first when the text exceeds
+`maxMessageTokens`, so the reviewed message is only cut when it alone does not
+fit. API keys, JWTs, PEM blocks, bearer tokens and `.env`-style assignments are
+detected locally and the remote call is skipped. Jev on Venice is anonymized by
+Venice; the provider may still retain prompt data.
 
 ## Development
 

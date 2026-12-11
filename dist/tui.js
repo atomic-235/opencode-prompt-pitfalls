@@ -186,6 +186,42 @@ function messageText(message) {
   return (message.parts ?? []).filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join(`
 `);
 }
+function buildContext(messages, options) {
+  const list = messages ?? [];
+  let index = -1;
+  for (let position = list.length - 1;position >= 0; position -= 1) {
+    if ((list[position].role ?? list[position].type) === "user") {
+      index = position;
+      break;
+    }
+  }
+  if (index < 0)
+    return { text: "", truncated: false };
+  const budget = Math.max(1, Math.floor(options.maxTokens)) * 4;
+  const reviewed = messageText(list[index]);
+  const reviewedText = reviewed.length <= budget ? reviewed : reviewed.slice(0, budget);
+  const truncated = reviewedText.length < reviewed.length;
+  const history = [];
+  for (let position = Math.max(0, index - Math.max(0, options.history));position < index; position += 1) {
+    const message = list[position];
+    const line = `${message.role ?? message.type ?? "unknown"}: ${messageText(message)}`;
+    if (line.trim().length > 0)
+      history.push(line);
+  }
+  if (history.length === 0)
+    return { text: reviewedText, truncated };
+  const block = (lines) => `<conversation>
+${lines.join(`
+`)}
+</conversation>
+<message>
+${reviewedText}
+</message>`;
+  let kept = history;
+  while (kept.length > 0 && block(kept).length > budget)
+    kept = kept.slice(1);
+  return { text: block(kept), truncated: truncated || kept.length < history.length };
+}
 function classifyError(error) {
   const message = error instanceof Error ? error.message : String(error);
   if (error?.name === "TimeoutError" || /timeout|timed out|aborted/i.test(message)) {
@@ -284,6 +320,7 @@ var DEFAULTS = {
   model: "jev-latest",
   questionSetVersion: "pitfalls-v1",
   maxMessageTokens: 8000,
+  contextMessages: 5,
   timeoutMs: 1e4,
   cacheTtlMinutes: 1440,
   cacheMaxEntries: 200,
@@ -428,7 +465,10 @@ function createController(context) {
       messages = [];
     }
     const last = lastUserMessage(messages);
-    const text = messageText(last);
+    const text = buildContext(messages, {
+      history: options.contextMessages,
+      maxTokens: options.maxMessageTokens
+    }).text;
     const hash = messageHash(text, options.questionSetVersion);
     const messageID = last?.id ?? hash;
     const key = `${sessionID}\x00${messageID}\x00${hash}`;

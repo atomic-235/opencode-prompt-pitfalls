@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test"
 import {
   QUESTIONS,
   TOTAL_CHECKS,
+  buildContext,
   buildQuestions,
   classifyError,
   evaluate,
@@ -301,6 +302,50 @@ describe("messages", () => {
     expect(excerpt("short")).toBe("short")
     expect(excerpt("x".repeat(200))).toHaveLength(81)
     expect(excerpt("x".repeat(200)).endsWith("…")).toBe(true)
+  })
+})
+
+describe("buildContext", () => {
+  const conversation = [
+    { id: "1", role: "user", parts: [{ type: "text", text: "add a login page" }] },
+    { id: "2", role: "assistant", parts: [{ type: "text", text: "done, it posts to /api/login" }] },
+    { id: "3", role: "user", parts: [{ type: "text", text: "now add tests" }] },
+  ]
+
+  test("returns the reviewed message alone when history is disabled", () => {
+    expect(buildContext(conversation, { history: 0, maxTokens: 100 })).toEqual({
+      text: "now add tests",
+      truncated: false,
+    })
+  })
+
+  test("adds the preceding messages with their roles", () => {
+    const { text } = buildContext(conversation, { history: 2, maxTokens: 100 })
+    expect(text).toContain("user: add a login page")
+    expect(text).toContain("assistant: done, it posts to /api/login")
+    expect(text).toContain("<message>\nnow add tests\n</message>")
+  })
+
+  test("keeps only the newest history that fits the budget", () => {
+    const { text, truncated } = buildContext(conversation, { history: 2, maxTokens: 12 })
+    expect(text).toContain("<message>\nnow add tests\n</message>")
+    expect(text).not.toContain("add a login page")
+    expect(truncated).toBe(true)
+  })
+
+  test("cuts the reviewed message only when it alone exceeds the budget", () => {
+    const long = [{ id: "1", role: "user", parts: [{ type: "text", text: "x".repeat(100) }] }]
+    const { text, truncated } = buildContext(long, { history: 5, maxTokens: 10 })
+    expect(text).toHaveLength(40)
+    expect(truncated).toBe(true)
+  })
+
+  test("handles a session without a user message", () => {
+    expect(buildContext([{ id: "1", role: "assistant", parts: [] }], { history: 5, maxTokens: 100 })).toEqual({
+      text: "",
+      truncated: false,
+    })
+    expect(buildContext(undefined, { history: 5, maxTokens: 100 })).toEqual({ text: "", truncated: false })
   })
 })
 

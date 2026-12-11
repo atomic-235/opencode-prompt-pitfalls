@@ -7,10 +7,10 @@ import { join } from "node:path"
 import { fg, resolveColors, type Color } from "./colors"
 import {
   TOTAL_CHECKS,
+  buildContext,
   classifyError,
   lastUserMessage,
   messageHash,
-  messageText,
   readCache,
   writeCache,
   type CacheEntry,
@@ -35,6 +35,7 @@ const DEFAULTS = {
   model: "jev-latest",
   questionSetVersion: "pitfalls-v1",
   maxMessageTokens: 8000,
+  contextMessages: 5,
   timeoutMs: 10_000,
   cacheTtlMinutes: 1440,
   cacheMaxEntries: 200,
@@ -227,7 +228,10 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
     }
 
     const last = lastUserMessage(messages)
-    const text = messageText(last)
+    const text = buildContext(messages, {
+      history: options.contextMessages,
+      maxTokens: options.maxMessageTokens,
+    }).text
     const hash = messageHash(text, options.questionSetVersion)
     const messageID = last?.id ?? hash
     const key = `${sessionID}\u0000${messageID}\u0000${hash}`
