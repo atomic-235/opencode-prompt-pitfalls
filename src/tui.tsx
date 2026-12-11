@@ -172,7 +172,7 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
 
   // The server answers `rpc.unavailable` while its plugin part is still loading
   // for the location, and the host never retries (anomalyco/opencode#63280).
-  const callWithRetry = async (call: () => Promise<AnalyzeResult>, signal: AbortSignal) => {
+  const callWithRetry = async <T,>(call: () => Promise<T>, signal: AbortSignal): Promise<T> => {
     for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
       try {
         return await call()
@@ -187,7 +187,33 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
     throw new Error("unreachable")
   }
 
+  let settingsApplied = false
+
+  // The TUI part does not receive plugin options, so the logging toggle is read
+  // from the server part through the RPC. At startup the server plugin may not
+  // be registered yet, so this retries and is re-attempted on later triggers.
+  const applySettings = async (): Promise<void> => {
+    if (settingsApplied) return
+    try {
+      const result = await callWithRetry(
+        () =>
+          context.client.rpc(Pitfalls).settings({}) as Promise<{
+            logging?: unknown
+            logFile?: unknown
+          }>,
+        new AbortController().signal,
+      )
+      if (typeof result?.logging === "boolean") log.enabled = result.logging
+      if (typeof result?.logFile === "string" && result.logFile.length > 0) log.file = result.logFile
+      settingsApplied = true
+      trace("settings applied", { logging: log.enabled, file: log.file })
+    } catch (error) {
+      trace("settings unavailable", error)
+    }
+  }
+
   const analyze = async (source: "mount" | "event" | "poll"): Promise<void> => {
+    if (!settingsApplied) void applySettings()
     if (!sessionID) {
       currentKey = ""
       set({ phase: "nouser", rows: null })
@@ -352,22 +378,7 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
   }
   const poll = setInterval(() => void analyze("poll"), FALLBACK_POLL_MS)
   trace("controller ready", { subscribed })
-
-  // The TUI part does not receive plugin options, so the logging toggle is read
-  // from the server part through the RPC.
-  void (async () => {
-    try {
-      const result = (await context.client.rpc(Pitfalls).settings({})) as {
-        logging?: unknown
-        logFile?: unknown
-      }
-      if (typeof result?.logging === "boolean") log.enabled = result.logging
-      if (typeof result?.logFile === "string" && result.logFile.length > 0) log.file = result.logFile
-      trace("settings applied", { logging: log.enabled, file: log.file })
-    } catch (error) {
-      trace("settings unavailable", error)
-    }
-  })()
+  void applySettings()
 
   return {
     state,

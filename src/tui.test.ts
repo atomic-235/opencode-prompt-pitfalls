@@ -85,8 +85,8 @@ test("re-analyses when the last user message changes without host events", async
   messages = [{ id: "m1", role: "user", parts: [{ type: "text", text: "implement" }] }]
 
   const module = await import("../dist/tui.js")
-  const plugin = module.default as { setup: (ctx: unknown) => Promise<unknown> }
-  await plugin.setup(context)
+  const plugin = module.default as { setup: (ctx: unknown) => Promise<() => void> }
+  const dispose = await plugin.setup(context)
   // The logging toggle arrives through the settings RPC, so give it a moment.
   await tick()
   captured.render!({ sessionID: "ses_1" })
@@ -104,4 +104,33 @@ test("re-analyses when the last user message changes without host events", async
 
   expect(calls.map((call) => call.text)).toEqual(["implement", "fix the login bug"])
   expect(readFileSync(logFile, "utf8")).toContain('"source":"poll"')
+  dispose()
+})
+
+test("retries the settings call until the server answers", async () => {
+  const secondLog = join(tmpdir(), "pitfalls-tui-test-2.log")
+  rmSync(secondLog, { force: true })
+
+  const analyze = context.client.rpc().analyze
+  const originalRpc = context.client.rpc
+  let attempts = 0
+  context.client.rpc = () => ({
+    analyze,
+    settings: async () => {
+      attempts += 1
+      if (attempts === 1) throw { type: "rpc.unavailable", message: "RPC is unavailable: pitfalls" }
+      return { logging: true, logFile: secondLog }
+    },
+  })
+
+  const module = await import("../dist/tui.js")
+  const plugin = module.default as { setup: (ctx: unknown) => Promise<() => void> }
+  const dispose = await plugin.setup(context)
+  await new Promise((done) => setTimeout(done, 1200))
+
+  expect(attempts).toBeGreaterThan(1)
+  expect(readFileSync(secondLog, "utf8")).toContain("settings applied")
+
+  dispose()
+  context.client.rpc = originalRpc
 })

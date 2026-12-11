@@ -398,7 +398,25 @@ function createController(context) {
     }
     throw new Error("unreachable");
   };
+  let settingsApplied = false;
+  const applySettings = async () => {
+    if (settingsApplied)
+      return;
+    try {
+      const result = await callWithRetry(() => context.client.rpc(Pitfalls).settings({}), new AbortController().signal);
+      if (typeof result?.logging === "boolean")
+        log.enabled = result.logging;
+      if (typeof result?.logFile === "string" && result.logFile.length > 0)
+        log.file = result.logFile;
+      settingsApplied = true;
+      trace("settings applied", { logging: log.enabled, file: log.file });
+    } catch (error) {
+      trace("settings unavailable", error);
+    }
+  };
   const analyze = async (source) => {
+    if (!settingsApplied)
+      applySettings();
     if (!sessionID) {
       currentKey = "";
       set({ phase: "nouser", rows: null });
@@ -538,18 +556,7 @@ function createController(context) {
   }
   const poll = setInterval(() => void analyze("poll"), FALLBACK_POLL_MS);
   trace("controller ready", { subscribed });
-  (async () => {
-    try {
-      const result = await context.client.rpc(Pitfalls).settings({});
-      if (typeof result?.logging === "boolean")
-        log.enabled = result.logging;
-      if (typeof result?.logFile === "string" && result.logFile.length > 0)
-        log.file = result.logFile;
-      trace("settings applied", { logging: log.enabled, file: log.file });
-    } catch (error) {
-      trace("settings unavailable", error);
-    }
-  })();
+  applySettings();
   return {
     state,
     view,
