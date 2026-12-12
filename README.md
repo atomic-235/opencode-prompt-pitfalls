@@ -9,6 +9,16 @@ questions about it, and lists only the problems it is confident about.
 - Collapsible like the built-in MCP section, with the state persisted.
 - Nothing is sent when the text looks like it contains a secret.
 
+## Screenshots
+
+A one-line request gets flagged:
+
+![Pitfalls panel showing five chips for "fix the bug"](docs/screenshots/negative.png)
+
+A specified request stays clean:
+
+![Pitfalls panel showing no pitfalls for a specified prompt](docs/screenshots/positive.png)
+
 ## The twelve checks
 
 | Check | Flagged when |
