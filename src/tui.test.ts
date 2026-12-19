@@ -78,6 +78,7 @@ const context = {
   theme: { text: { base: "#fff", muted: "#888" } },
 }
 
+mock.module("@opencode/plugin/rpc", () => ({ Rpc: { define: (definition: unknown) => definition } }))
 mock.module("@opencode/plugin/tui", () => ({
   Plugin: { define: (plugin: unknown) => plugin },
   usePlugin: () => context,
