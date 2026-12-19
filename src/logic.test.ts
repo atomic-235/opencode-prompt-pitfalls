@@ -5,6 +5,7 @@ import {
   TOTAL_CHECKS,
   buildContext,
   buildQuestions,
+  clarifyInstruction,
   classifyError,
   evaluate,
   excerpt,
@@ -377,5 +378,18 @@ describe("failure reasons", () => {
     expect(classifyError(Object.assign(new Error("timed out"), { name: "TimeoutError" }))).toBe("timeout")
     expect(classifyError(new Error("429 Too Many Requests"))).toBe("rate limited")
     expect(classifyError(new Error("boom"))).toBe("unavailable")
+  })
+})
+
+describe("clarifyInstruction", () => {
+  test("asks the agent to use the question tool for every raised pitfall", () => {
+    const text = clarifyInstruction([
+      { id: "goal", label: "no clear goal" },
+      { id: "acceptance", label: "no acceptance criteria" },
+    ])
+    expect(text).toContain("question tool")
+    expect(text).toContain("no clear goal")
+    expect(text).toContain("no acceptance criteria")
+    expect(text.toLowerCase()).toContain("options")
   })
 })

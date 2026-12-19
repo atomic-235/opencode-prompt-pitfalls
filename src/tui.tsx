@@ -18,8 +18,9 @@ import {
 } from "./logic"
 import { Pitfalls } from "./rpc"
 
-// TUI part of the pitfalls sidebar: one `append` to `sidebar.content`, nothing
-// else. No panel, command, keybind, toast, or message mutation.
+// TUI part of the pitfalls sidebar: one `append` to `sidebar.content`, plus
+// the manual Clarify action that calls the server RPC. The host owns forms; the
+// TUI part has no panel, command, keybind, or message mutation.
 //
 // This file deliberately imports no `solid-js`. A package-installed plugin that
 // brings its own Solid instance renders once and never updates, so every piece
@@ -144,6 +145,7 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
   let lastSynced = ""
   let inFlight: AbortController | undefined
   let debounce: ReturnType<typeof setTimeout> | undefined
+  let clarifyRunning = false
 
   const set = (patch: Partial<State>): void => {
     try {
@@ -209,6 +211,31 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
       trace("settings applied", { logging: log.enabled, file: log.file })
     } catch (error) {
       trace("settings unavailable", error)
+    }
+  }
+
+  const sessionLocation = () => {
+    try {
+      const candidates = [
+        context.data.session.get(sessionID)?.location,
+        context.location,
+        context.data.location.default(),
+      ]
+      for (const candidate of candidates) {
+        const directory = (candidate as { directory?: unknown } | undefined)?.directory
+        if (typeof directory === "string" && directory.length > 0) return { directory }
+      }
+    } catch {
+      // no location to send; the call may still resolve on the server side
+    }
+    return undefined
+  }
+
+  const notify = (message: string, variant: "info" | "warning" = "info"): void => {
+    try {
+      context.ui.toast?.show({ message, variant })
+    } catch {
+      // a missing toast surface must not break the action
     }
   }
 
@@ -281,22 +308,7 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
     set({ phase: "loading" })
 
     // An RPC domain is only reachable for its location (anomalyco/opencode#58438).
-    const location = (() => {
-      try {
-        const candidates = [
-          context.data.session.get(sessionID)?.location,
-          context.location,
-          context.data.location.default(),
-        ]
-        for (const candidate of candidates) {
-          const directory = (candidate as { directory?: unknown } | undefined)?.directory
-          if (typeof directory === "string" && directory.length > 0) return { directory }
-        }
-      } catch {
-        // no location to send; the call may still resolve on the server side
-      }
-      return undefined
-    })()
+    const location = sessionLocation()
 
     const input = {
       messageID,
@@ -423,6 +435,42 @@ function createController(context: Parameters<Parameters<typeof Plugin.define>[0
         // a failed write only loses the collapse state
       }
     },
+    clarify(): void {
+      if (!sessionID || clarifyRunning) return
+      const pitfalls = state.rows?.pitfalls ?? []
+      if (pitfalls.length === 0) return
+      clarifyRunning = true
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), options.timeoutMs)
+      const input = {
+        sessionID,
+        pitfalls: pitfalls.map((pitfall) => ({ id: pitfall.id, label: pitfall.label })),
+      }
+      const location = sessionLocation()
+      trace("clarify rpc call", { sessionID, input, location })
+      void callWithRetry(
+        () =>
+          context.client.rpc(Pitfalls).clarify(input, {
+            signal: controller.signal,
+            location,
+          }) as Promise<{ state?: unknown; reason?: unknown }>,
+        controller.signal,
+      )
+        .then((result) => {
+          trace("clarify rpc ok", result)
+          if (result?.state === "clean") notify("No pitfalls to clarify")
+          else if (result?.state === "skipped") notify("Clarify skipped: secrets redacted", "warning")
+          else if (result?.state === "error") notify(`Clarify failed: ${String(result.reason ?? "error")}`, "warning")
+        })
+        .catch((error) => {
+          trace("clarify rpc error", error)
+          notify(`Clarify failed: ${reasonOf(error)}`, "warning")
+        })
+        .finally(() => {
+          clearTimeout(timer)
+          clarifyRunning = false
+        })
+    },
     mount(id: string): void {
       if (id === sessionID) return
       sessionID = id
@@ -501,6 +549,14 @@ function Section(props: { controller: Controller }) {
             { ...fg(palette.text), wrapMode: "none", truncate: true, flexGrow: 1, flexShrink: 1, minWidth: 0 },
             () => pitfall.label,
           ),
+        ]),
+      )
+    }
+
+    if (pitfalls.length > 0) {
+      out.push(
+        h("box", { flexDirection: "row", gap: 1, onMouseDown: () => controller.clarify() }, () => [
+          h("text", { ...fg(palette.muted) }, () => "Clarify…"),
         ]),
       )
     }

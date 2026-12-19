@@ -8,10 +8,36 @@ const { default: plugin } = await import("./index")
 type Analyze = (input: unknown) => Promise<{
   state: string
   reason?: string
-  annotation: { pitfalls: { id: string }[]; checks: number; truncated?: boolean }
+  annotation: { pitfalls: { id: string; label: string }[]; checks: number; truncated?: boolean }
 }>
 
+type Clarify = (input: unknown) => Promise<{ state: string; reason?: string }>
+
 type Decisions = (input: unknown) => Promise<{ answers: unknown }>
+
+type Command = {
+  name: string
+  description?: string
+  execute: (input: {
+    sessionID: string
+    prompt: Record<string, unknown> & { text?: string }
+    delivery: "steer" | "queue"
+  }) => Promise<void>
+}
+
+type Message = { id?: string; type?: string; role?: string; text?: string; parts?: { type?: string; text?: string }[] }
+
+type Harness = {
+  analyze: Analyze
+  clarify: Clarify
+  settings: () => Promise<{ logging: boolean; logFile: string }>
+  commands: Record<string, Command>
+  prompts: Record<string, unknown>[]
+  contextCalls: { sessionID: string }[]
+  decisionCalls: unknown[]
+}
+
+const cleanups: (() => void | Promise<void>)[] = []
 
 const answers = {
   goal: { type: "noul", noul: 0.1 },
@@ -19,28 +45,68 @@ const answers = {
   deliverable: { type: "choice", choice: "none", confidence: 0.9 },
 }
 
+const cleanAnswers = {
+  goal: { type: "noul", noul: 0.9 },
+  assumptions: { type: "noul", noul: 0.1 },
+  deliverable: { type: "choice", choice: "list", confidence: 0.9 },
+}
+
 async function load(
   options: Record<string, unknown>,
   decisions?: Decisions,
-): Promise<{ analyze: Analyze; settings: () => Promise<{ logging: boolean; logFile: string }> }> {
+  extra: { messages?: Message[] } = {},
+): Promise<Harness> {
   let analyze: Analyze | undefined
+  let clarify: Clarify | undefined
   let settings: (() => Promise<{ logging: boolean; logFile: string }>) | undefined
+  const commands: Record<string, Command> = {}
+  const prompts: Record<string, unknown>[] = []
+  const contextCalls: { sessionID: string }[] = []
+  const decisionCalls: unknown[] = []
   const ctx = {
     options,
     rpc: {
       register: async (
         _contract: unknown,
-        handlers: Record<string, Analyze> & { settings?: () => Promise<{ logging: boolean; logFile: string }> },
+        handlers: Record<string, Analyze> & {
+          settings?: () => Promise<{ logging: boolean; logFile: string }>
+          clarify?: Clarify
+        },
       ) => {
         analyze = handlers.analyze
         settings = handlers.settings
+        clarify = handlers.clarify
       },
     },
-    experimental: { generate: { decisions: decisions ?? (async () => ({ answers: [] })) } },
+    experimental: {
+      generate: {
+        decisions: async (input: unknown) => {
+          decisionCalls.push(input)
+          return decisions ? decisions(input) : { answers: [] }
+        },
+      },
+    },
+    command: {
+      transform: async (callback: (editor: { add: (definition: Command) => void }) => void) => {
+        callback({ add: (definition) => (commands[definition.name] = definition) })
+      },
+    },
+    session: {
+      context: async (input: { sessionID: string }) => {
+        contextCalls.push(input)
+        return extra.messages ?? []
+      },
+      prompt: async (input: Record<string, unknown>) => {
+        prompts.push(input)
+      },
+    },
   }
-  await (plugin as { setup: (ctx: unknown) => Promise<void> }).setup(ctx)
-  if (!analyze || !settings) throw new Error("analyze and settings were not registered")
-  return { analyze, settings }
+  const cleanup = await (plugin as { setup: (ctx: unknown) => Promise<(() => void) | void> }).setup(ctx)
+  cleanups.push(() => {
+    if (typeof cleanup === "function") return cleanup()
+  })
+  if (!analyze || !settings || !clarify) throw new Error("analyze, clarify and settings were not registered")
+  return { analyze, clarify, settings, commands, prompts, contextCalls, decisionCalls }
 }
 
 const originalFetch = globalThis.fetch
@@ -64,7 +130,8 @@ beforeEach(() => {
   process.env.TYPESAFE_API_KEY = "typesafe-test-key"
 })
 
-afterEach(() => {
+afterEach(async () => {
+  while (cleanups.length > 0) await cleanups.pop()!()
   globalThis.fetch = originalFetch
   process.env = { ...originalEnv }
 })
@@ -102,9 +169,10 @@ describe("backends", () => {
   test("uses the TypeSafe endpoint and its own key", async () => {
     const fetchStub = stubFetch(() => json({ answers }))
     const { analyze } = await load({ backend: "typesafe" })
-    await analyze({ messageID: "m1", text: "implement" })
+    const result = await analyze({ messageID: "m1", text: "implement" })
     expect(fetchStub.calls[0].url).toBe("https://api.typesafe.ai/v1/systemone")
     expect((fetchStub.calls[0].init.headers as Record<string, string>).authorization).toBe("Bearer typesafe-test-key")
+    expect("usage" in result.annotation).toBe(false)
   })
 
   test("honours a baseURL override", async () => {
@@ -186,5 +254,110 @@ describe("failures", () => {
     const result = await analyze({ messageID: "m1", text: "implement" })
     expect(result.state).toBe("error")
     expect(result.reason).toBe("unavailable")
+  })
+})
+
+describe("clarify RPC", () => {
+  test("triggers the agent to ask a question form for the last raised pitfalls", async () => {
+    const harness = await load({ backend: "opencode" }, async () => ({ answers }))
+
+    const result = await harness.clarify({
+      sessionID: "ses_1",
+      pitfalls: [
+        { id: "goal", label: "no clear goal" },
+        { id: "acceptance", label: "no acceptance criteria" },
+      ],
+    })
+
+    expect(result).toEqual({ state: "sent" })
+    expect(harness.decisionCalls).toHaveLength(0)
+    expect(harness.contextCalls).toHaveLength(0)
+    expect(harness.prompts).toHaveLength(1)
+    const sent = harness.prompts[0]
+    expect(sent.sessionID).toBe("ses_1")
+    expect(String(sent.text)).toContain("question tool")
+    expect(String(sent.text)).toContain("no clear goal")
+    expect(String(sent.text)).toContain("no acceptance criteria")
+  })
+
+  test("analyses the last user message when the TUI did not pass pitfalls", async () => {
+    const harness = await load(
+      { backend: "opencode" },
+      async () => ({ answers }),
+      { messages: [{ id: "m1", type: "user", text: "implement" }] },
+    )
+
+    const result = await harness.clarify({ sessionID: "ses_1" })
+    expect(result.state).toBe("sent")
+    expect(harness.prompts).toHaveLength(1)
+    expect(String(harness.prompts[0].text)).toContain("no clear goal")
+    expect(String(harness.prompts[0].text)).toContain("deliverable unclear")
+  })
+
+  test("reports clean when the last message has no confirmed pitfalls", async () => {
+    const harness = await load(
+      { backend: "opencode" },
+      async () => ({ answers: cleanAnswers }),
+      { messages: [{ id: "m1", type: "user", text: "list the files" }] },
+    )
+
+    const result = await harness.clarify({ sessionID: "ses_1" })
+    expect(result.state).toBe("clean")
+    expect(harness.prompts).toHaveLength(0)
+  })
+
+  test("skips analysis and prompting when the last message looks like a secret", async () => {
+    const harness = await load(
+      { backend: "opencode", redactSecrets: true },
+      async () => ({ answers }),
+      { messages: [{ id: "m1", type: "user", text: "use sk-abcdefghijklmnopqrstuvwxyz" }] },
+    )
+
+    const result = await harness.clarify({ sessionID: "ses_1" })
+    expect(result.state).toBe("skipped")
+    expect(harness.prompts).toHaveLength(0)
+  })
+})
+
+describe("clarify-pitfalls command", () => {
+  test("registers the clarify-pitfalls command", async () => {
+    const harness = await load({ backend: "opencode" }, async () => ({ answers }))
+    expect(harness.commands["clarify-pitfalls"]).toBeDefined()
+  })
+
+  test("sends the question-tool instruction for the last prompt's pitfalls", async () => {
+    const harness = await load(
+      { backend: "opencode" },
+      async () => ({ answers }),
+      { messages: [{ id: "m1", type: "user", text: "implement" }] },
+    )
+
+    await harness.commands["clarify-pitfalls"].execute({
+      sessionID: "ses_1",
+      prompt: { text: "" },
+      delivery: "steer",
+    })
+
+    expect(harness.contextCalls).toEqual([{ sessionID: "ses_1" }])
+    expect(harness.prompts).toHaveLength(1)
+    expect(String(harness.prompts[0].text)).toContain("question tool")
+    expect(String(harness.prompts[0].text)).toContain("no clear goal")
+  })
+
+  test("errors when the last prompt has no pitfalls", async () => {
+    const harness = await load(
+      { backend: "opencode" },
+      async () => ({ answers: cleanAnswers }),
+      { messages: [{ id: "m1", type: "user", text: "list the files" }] },
+    )
+
+    await expect(
+      harness.commands["clarify-pitfalls"].execute({
+        sessionID: "ses_1",
+        prompt: { text: "" },
+        delivery: "steer",
+      }),
+    ).rejects.toThrow(/no pitfalls/i)
+    expect(harness.prompts).toHaveLength(0)
   })
 })

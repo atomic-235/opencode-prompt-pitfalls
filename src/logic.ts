@@ -258,6 +258,21 @@ export function sortPitfalls(pitfalls: readonly Pitfall[]): Pitfall[] {
   )
 }
 
+export type PitfallRef = { id?: string; label: string }
+
+/** Instruction sent to the current session to ask the user a question-tool form. */
+export function clarifyInstruction(pitfalls: readonly PitfallRef[]): string {
+  const list = pitfalls.map((pitfall) => `- ${pitfall.label}`).join("\n")
+  return [
+    "Before doing any work, clarify the following gaps in my last request.",
+    "Use the question tool to ask me one concise question per gap, with 2 to 4 concrete options tailored to the request.",
+    "Put the recommended option first and wait for my answers before continuing.",
+    "",
+    "Gaps:",
+    list,
+  ].join("\n")
+}
+
 export function messageHash(text: string, questionSetVersion: string): string {
   return createHash("sha256").update(`${text}\u0000${questionSetVersion}`).digest("hex")
 }

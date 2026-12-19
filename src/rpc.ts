@@ -81,6 +81,37 @@ export const Pitfalls = Rpc.define({
         additionalProperties: false,
       },
     },
+    clarify: {
+      input: {
+        type: "object",
+        properties: {
+          sessionID: { type: "string" },
+          pitfalls: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                label: { type: "string" },
+              },
+              required: ["label"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["sessionID"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          state: { type: "string", enum: ["sent", "clean", "skipped", "error"] },
+          reason: { type: "string" },
+        },
+        required: ["state"],
+        additionalProperties: false,
+      },
+    },
   },
   events: {},
 })

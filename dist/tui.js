@@ -313,6 +313,37 @@ var Pitfalls = Rpc.define({
         required: ["state", "annotation"],
         additionalProperties: false
       }
+    },
+    clarify: {
+      input: {
+        type: "object",
+        properties: {
+          sessionID: { type: "string" },
+          pitfalls: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                label: { type: "string" }
+              },
+              required: ["label"],
+              additionalProperties: false
+            }
+          }
+        },
+        required: ["sessionID"],
+        additionalProperties: false
+      },
+      output: {
+        type: "object",
+        properties: {
+          state: { type: "string", enum: ["sent", "clean", "skipped", "error"] },
+          reason: { type: "string" }
+        },
+        required: ["state"],
+        additionalProperties: false
+      }
     }
   },
   events: {}
@@ -407,6 +438,7 @@ function createController(context) {
   let lastSynced = "";
   let inFlight;
   let debounce;
+  let clarifyRunning = false;
   const set = (patch) => {
     try {
       Promise.resolve(updateState((draft) => {
@@ -453,6 +485,26 @@ function createController(context) {
     } catch (error) {
       trace("settings unavailable", error);
     }
+  };
+  const sessionLocation = () => {
+    try {
+      const candidates = [
+        context.data.session.get(sessionID)?.location,
+        context.location,
+        context.data.location.default()
+      ];
+      for (const candidate of candidates) {
+        const directory = candidate?.directory;
+        if (typeof directory === "string" && directory.length > 0)
+          return { directory };
+      }
+    } catch {}
+    return;
+  };
+  const notify = (message, variant = "info") => {
+    try {
+      context.ui.toast?.show({ message, variant });
+    } catch {}
   };
   const analyze = async (source) => {
     if (!settingsApplied)
@@ -515,21 +567,7 @@ function createController(context) {
     inFlight = controller;
     const timer = setTimeout(() => controller.abort(), options.timeoutMs);
     set({ phase: "loading" });
-    const location = (() => {
-      try {
-        const candidates = [
-          context.data.session.get(sessionID)?.location,
-          context.location,
-          context.data.location.default()
-        ];
-        for (const candidate of candidates) {
-          const directory = candidate?.directory;
-          if (typeof directory === "string" && directory.length > 0)
-            return { directory };
-        }
-      } catch {}
-      return;
-    })();
+    const location = sessionLocation();
     const input = {
       messageID,
       text,
@@ -636,6 +674,40 @@ function createController(context) {
         })).catch(() => {});
       } catch {}
     },
+    clarify() {
+      if (!sessionID || clarifyRunning)
+        return;
+      const pitfalls = state.rows?.pitfalls ?? [];
+      if (pitfalls.length === 0)
+        return;
+      clarifyRunning = true;
+      const controller = new AbortController;
+      const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+      const input = {
+        sessionID,
+        pitfalls: pitfalls.map((pitfall) => ({ id: pitfall.id, label: pitfall.label }))
+      };
+      const location = sessionLocation();
+      trace("clarify rpc call", { sessionID, input, location });
+      callWithRetry(() => context.client.rpc(Pitfalls).clarify(input, {
+        signal: controller.signal,
+        location
+      }), controller.signal).then((result) => {
+        trace("clarify rpc ok", result);
+        if (result?.state === "clean")
+          notify("No pitfalls to clarify");
+        else if (result?.state === "skipped")
+          notify("Clarify skipped: secrets redacted", "warning");
+        else if (result?.state === "error")
+          notify(`Clarify failed: ${String(result.reason ?? "error")}`, "warning");
+      }).catch((error) => {
+        trace("clarify rpc error", error);
+        notify(`Clarify failed: ${reasonOf(error)}`, "warning");
+      }).finally(() => {
+        clearTimeout(timer);
+        clarifyRunning = false;
+      });
+    },
     mount(id) {
       if (id === sessionID)
         return;
@@ -695,6 +767,11 @@ function Section(props) {
       out.push(h("box", { flexDirection: "row", gap: 1 }, () => [
         h("text", { flexShrink: 0, ...fg(dot(pitfall.severity)) }, () => "\u2022"),
         h("text", { ...fg(palette.text), wrapMode: "none", truncate: true, flexGrow: 1, flexShrink: 1, minWidth: 0 }, () => pitfall.label)
+      ]));
+    }
+    if (pitfalls.length > 0) {
+      out.push(h("box", { flexDirection: "row", gap: 1, onMouseDown: () => controller.clarify() }, () => [
+        h("text", { ...fg(palette.muted) }, () => "Clarify\u2026")
       ]));
     }
     if (pitfalls.length > controller.maxChips) {

@@ -1,6 +1,6 @@
 {
   "name": "opencode-prompt-pitfalls",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "OpenCode sidebar plugin that flags pitfalls in your last prompt using a decision model",
   "type": "module",
   "exports": {

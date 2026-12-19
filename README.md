@@ -4,9 +4,10 @@ An [OpenCode](https://opencode.ai) V2 plugin that adds a **Pitfalls** section to
 session sidebar. It reads your last user message, asks a decision model twelve
 questions about it, and lists only the problems it is confident about.
 
-- Read-only: no panel, no command, no keybind, no message mutation.
 - One `append` to the `sidebar.content` slot; the host owns visibility and width.
 - Collapsible like the built-in MCP section, with the state persisted.
+- Manual clarify: click **Clarify…** or run `/clarify-pitfalls` to have the
+  current agent ask you a question-tool form covering the last raised pitfalls.
 - Nothing is sent when the text looks like it contains a secret.
 
 ## Screenshots
@@ -38,6 +39,23 @@ A specified request stays clean:
 
 A check is shown only when the problem side is at least 0.75 confident, so
 borderline answers stay silent.
+
+## Clarify
+
+Pitfalls stays passive until you trigger it:
+
+1. Send a prompt and look at the Pitfalls section.
+2. If you want to clarify, stop the current agent if it is still working.
+3. Click **Clarify…** under the chips or run `/clarify-pitfalls`.
+
+The plugin sends the current session a short instruction telling the agent to
+use the built-in `question` tool for the raised pitfalls. The agent asks one
+question per pitfall with concrete options, waits for your answers in the
+native form, and continues with them. The sidebar action passes the exact
+pitfalls currently shown; the command re-analyses the last user message when it
+has to. No extra model call is made by the plugin in the background and the
+plugin does not create forms itself. Secret texts are still skipped before any
+analysis call.
 
 ## Backends
 

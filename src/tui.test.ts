@@ -71,6 +71,9 @@ const context = {
       captured.render = config.render
       return () => {}
     },
+    toast: {
+      show: () => {},
+    },
   },
   theme: { text: { base: "#fff", muted: "#888" } },
 }
@@ -154,6 +157,83 @@ test("retries the settings call until the server answers", async () => {
   expect(attempts).toBeGreaterThan(1)
   expect(readFileSync(secondLog, "utf8")).toContain("settings applied")
 
+  dispose()
+  context.client.rpc = originalRpc
+})
+
+function nodeText(node: unknown): string {
+  if (typeof node === "string") return node
+  if (!node || typeof node !== "object") return ""
+  if (Array.isArray(node)) return node.map(nodeText).join(" ")
+  const element = node as { props?: Record<string, unknown> }
+  try {
+    return nodeText(element.props?.children)
+  } catch {
+    return ""
+  }
+}
+
+function findHandler(node: unknown, label: string): (() => void) | undefined {
+  if (!node || typeof node !== "object") return undefined
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findHandler(item, label)
+      if (found) return found
+    }
+    return undefined
+  }
+  const element = node as { props?: Record<string, unknown> }
+  if (typeof element.props?.onMouseDown === "function" && nodeText(node).includes(label)) {
+    return element.props.onMouseDown as () => void
+  }
+  let children: unknown
+  try {
+    children = element.props?.children
+  } catch {
+    children = undefined
+  }
+  return findHandler(children, label)
+}
+
+test("triggers clarify with the last raised pitfalls from the sidebar", async () => {
+  messages = [{ id: "m1", role: "user", parts: [{ type: "text", text: "fix the bug" }] }]
+  const calls: unknown[] = []
+  const originalRpc = context.client.rpc
+  context.client.rpc = () => ({
+    settings: async () => ({ logging: false, logFile: "" }),
+    analyze: async () => ({
+      state: "ready",
+      annotation: {
+        messageID: "m1",
+        messageHash: "h",
+        questionSetVersion: "pitfalls-v1",
+        analyzedAt: 1,
+        pitfalls: [{ id: "goal", label: "no clear goal", severity: "error", probability: 0.95 }],
+        latencyMs: 1,
+        checks: 12,
+      },
+    }),
+    clarify: async (input: unknown) => {
+      calls.push(input)
+      return { state: "sent" }
+    },
+  }) as unknown as typeof context.client.rpc
+
+  const module = await import("../dist/tui.js")
+  const plugin = module.default as { setup: (ctx: unknown) => Promise<() => void> }
+  const dispose = await plugin.setup(context)
+  await tick()
+  captured.render!({ sessionID: "ses_clarify" })
+  await tick()
+
+  const element = captured.render!({ sessionID: "ses_clarify" }) as { type: (props: unknown) => unknown; props: unknown }
+  const tree = typeof element.type === "function" ? element.type(element.props) : element
+  const handler = findHandler(tree, "Clarify")
+  expect(handler).toBeDefined()
+  handler!()
+  await tick()
+
+  expect(calls).toEqual([{ sessionID: "ses_clarify", pitfalls: [{ id: "goal", label: "no clear goal" }] }])
   dispose()
   context.client.rpc = originalRpc
 })
